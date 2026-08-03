@@ -138,6 +138,46 @@ func (v *view) didClose(document_uri defines.DocumentUri) {
 	v.openFileMu.Unlock()
 }
 
+// evictUnreferencedImports evicts cached files that are no longer reachable from
+// any open file. Files loaded as imports stay in filesByURI until this runs.
+func (v *view) evictUnreferencedImports() {
+	v.openFileMu.RLock()
+	seeds := make([]defines.DocumentUri, 0, len(v.openFiles))
+	for u := range v.openFiles {
+		seeds = append(seeds, u)
+	}
+	v.openFileMu.RUnlock()
+
+	reachable := make(map[defines.DocumentUri]bool, len(seeds))
+	queue := seeds
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if reachable[cur] {
+			continue
+		}
+		reachable[cur] = true
+		pf, ok := v.filesByURI[cur]
+		if !ok || pf.Proto() == nil {
+			continue
+		}
+		for _, imp := range pf.Proto().Imports() {
+			importURI, err := v.GetDocumentUriFromImportPath(cur, imp.ProtoImport.Filename)
+			if err == nil {
+				queue = append(queue, importURI)
+			}
+		}
+	}
+
+	v.fileMu.Lock()
+	defer v.fileMu.Unlock()
+	for u := range v.filesByURI {
+		if !reachable[u] {
+			delete(v.filesByURI, u)
+		}
+	}
+}
+
 func (v *view) isOpen(document_uri defines.DocumentUri) bool {
 	v.openFileMu.RLock()
 	defer v.openFileMu.RUnlock()
@@ -357,6 +397,7 @@ func didClose(ctx context.Context, params *defines.DidCloseTextDocumentParams) e
 
 	ViewManager.didClose(document_uri)
 	ViewManager.setContent(ctx, document_uri, nil)
+	ViewManager.evictUnreferencedImports()
 
 	return nil
 }

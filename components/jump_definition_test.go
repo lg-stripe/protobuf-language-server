@@ -2,7 +2,11 @@ package components
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/lasorda/protobuf-language-server/go-lsp/lsp/defines"
+	"github.com/lasorda/protobuf-language-server/proto/parser"
 )
 
 func Test_getWord(t *testing.T) {
@@ -225,6 +229,119 @@ func Test_qualifierReferencesPackage(t *testing.T) {
 			if got := qualifierReferencesPackage(tt.queryPkg, tt.candidatePkg, tt.currentPkg); got != tt.want {
 				t.Errorf("qualifierReferencesPackage(%q, %q, %q) = %v, want %v",
 					tt.queryPkg, tt.candidatePkg, tt.currentPkg, got, tt.want)
+			}
+		})
+	}
+}
+
+func newMockProtoFile(t *testing.T, uri, src string) *mockProtoFile {
+	t.Helper()
+	p, err := parser.ParseProto(defines.DocumentUri(uri), strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("ParseProto: %v", err)
+	}
+	return &mockProtoFile{
+		uri:   defines.DocumentUri(uri),
+		data:  []byte(src),
+		proto: p,
+	}
+}
+
+func Test_searchNestedTypePath(t *testing.T) {
+	const src = `syntax = "proto3";
+message Outer {
+  message Inner { string value = 1; }
+  enum Status { UNKNOWN = 0; }
+  Inner field = 1;
+}
+message A {
+  message B {
+    message C { string x = 1; }
+  }
+}
+`
+	tests := []struct {
+		name      string
+		path      string
+		wantName  string
+		wantType  string
+		wantFound bool
+	}{
+		{
+			name:      "Outer.Inner resolves to nested message",
+			path:      "Outer.Inner",
+			wantName:  "Inner",
+			wantType:  DefinitionTypeMessage,
+			wantFound: true,
+		},
+		{
+			name:      "Outer.Status resolves to nested enum",
+			path:      "Outer.Status",
+			wantName:  "Status",
+			wantType:  DefinitionTypeEnum,
+			wantFound: true,
+		},
+		{
+			name:      "three-level path A.B.C",
+			path:      "A.B.C",
+			wantName:  "C",
+			wantType:  DefinitionTypeMessage,
+			wantFound: true,
+		},
+		{
+			name:      "two-level path A.B",
+			path:      "A.B",
+			wantName:  "B",
+			wantType:  DefinitionTypeMessage,
+			wantFound: true,
+		},
+		{
+			name:      "unknown outer message returns not found",
+			path:      "NoSuch.Inner",
+			wantFound: false,
+		},
+		{
+			name:      "unknown nested name returns not found",
+			path:      "Outer.NoSuch",
+			wantFound: false,
+		},
+		{
+			name:      "single component returns not found",
+			path:      "Outer",
+			wantFound: false,
+		},
+	}
+
+	f := newMockProtoFile(t, "file:///test.proto", src)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := searchNestedTypePath(f, tt.path)
+			if !tt.wantFound {
+				if err == nil && len(result) > 0 {
+					t.Errorf("searchNestedTypePath(%q) found result, want not found", tt.path)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("searchNestedTypePath(%q) error: %v", tt.path, err)
+			}
+			if len(result) == 0 {
+				t.Fatalf("searchNestedTypePath(%q) returned no results", tt.path)
+			}
+			sym := result[0]
+			if sym.Type != tt.wantType {
+				t.Errorf("Type = %q, want %q", sym.Type, tt.wantType)
+			}
+			switch tt.wantType {
+			case DefinitionTypeMessage:
+				if sym.Message == nil || sym.Message.Protobuf().Name != tt.wantName {
+					t.Errorf("Message.Name = %q, want %q", sym.Message.Protobuf().Name, tt.wantName)
+				}
+			case DefinitionTypeEnum:
+				if sym.Enum == nil || sym.Enum.Protobuf().Name != tt.wantName {
+					t.Errorf("Enum.Name = %q, want %q", sym.Enum.Protobuf().Name, tt.wantName)
+				}
 			}
 		})
 	}

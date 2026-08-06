@@ -178,6 +178,13 @@ func JumpProtoDefine(ctx context.Context, position *defines.TextDocumentPosition
 		return res, nil
 	}
 
+	if !word_only {
+		res, err = searchNestedTypePath(proto_file, package_and_word)
+		if err == nil && len(res) > 0 {
+			return res, nil
+		}
+	}
+
 	return nil, nil
 }
 
@@ -271,6 +278,51 @@ func searchTypeNested(proto_file view.ProtoFile, word string, line int) (result 
 		return nil, fmt.Errorf("%w: %s", ErrSymbolNotFound, word)
 	}
 
+	return result, nil
+}
+
+// searchNestedTypePath resolves a dotted name like "Outer.Inner" or "A.B.C" as a
+// nested message/enum path within proto_file. The prefix parts are traversed as
+// outer message names; the final part is matched as a nested message or enum.
+func searchNestedTypePath(proto_file view.ProtoFile, path string) (result []SymbolDefinition, err error) {
+	parts := strings.Split(path, ".")
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("%w: %s", ErrSymbolNotFound, path)
+	}
+
+	var root parser.Message
+	for _, msg := range proto_file.Proto().Messages() {
+		if msg.Protobuf().Name == parts[0] {
+			root = msg
+			break
+		}
+	}
+	if root == nil {
+		return nil, fmt.Errorf("%w: %s", ErrSymbolNotFound, path)
+	}
+
+	cur := root
+	for _, part := range parts[1 : len(parts)-1] {
+		nested, ok := cur.GetNestedMessageByName(part)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrSymbolNotFound, path)
+		}
+		cur = nested
+	}
+
+	finalName := parts[len(parts)-1]
+	if nestedMsg, ok := cur.GetNestedMessageByName(finalName); ok {
+		nestedMsg.Protobuf().Position.Filename = string(proto_file.URI())
+		result = append(result, messageSymbolDefinition(proto_file, nestedMsg))
+	}
+	if nestedEnum, ok := cur.GetNestedEnumByName(finalName); ok {
+		nestedEnum.Protobuf().Position.Filename = string(proto_file.URI())
+		result = append(result, enumSymbolDefinition(proto_file, nestedEnum))
+	}
+
+	if len(result) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrSymbolNotFound, path)
+	}
 	return result, nil
 }
 

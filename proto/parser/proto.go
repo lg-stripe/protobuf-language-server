@@ -3,7 +3,6 @@ package parser
 import (
 	"sync"
 
-	"github.com/lasorda/protobuf-language-server/go-lsp/logs"
 	"github.com/lasorda/protobuf-language-server/go-lsp/lsp/defines"
 	protobuf "github.com/emicklei/proto"
 )
@@ -110,7 +109,12 @@ func NewProto(document_uri defines.DocumentUri, protoProto *protobuf.Proto) Prot
 		for _, f := range m.Fields() {
 			proto.lineToParentMessage[f.ProtoField.Position.Line] = m
 		}
-
+		for _, f := range m.Oneofs() {
+			proto.lineToParentMessage[f.Protobuf().Position.Line] = m
+		}
+		for _, f := range m.MapFields() {
+			proto.lineToParentMessage[f.ProtoMapField.Position.Line] = m
+		}
 		for _, m := range m.NestedMessages() {
 			mapFiledToMessage(m)
 		}
@@ -292,7 +296,6 @@ func (p *proto) GetAllParentMessage(line int) (res []Message) {
 		}
 		m = m.GetParentMessage()
 	}
-	logs.Printf("ret %+v", res)
 	return
 }
 

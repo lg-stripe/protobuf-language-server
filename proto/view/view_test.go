@@ -32,6 +32,13 @@ func Test_SettingsFromInterface(t *testing.T) {
 			want: Settings{AdditionalProtoDirs: []string{"/deps", "vendor"}},
 		},
 		{
+			name: "default-proto-files is parsed correctly",
+			input: map[string]interface{}{
+				"default-proto-files": []interface{}{"src/google/protobuf/descriptor.proto"},
+			},
+			want: Settings{DefaultProtoFiles: []string{"src/google/protobuf/descriptor.proto"}},
+		},
+		{
 			name:  "empty settings returns zero value",
 			input: map[string]interface{}{},
 			want:  Settings{},
@@ -53,6 +60,17 @@ func Test_SettingsFromInterface(t *testing.T) {
 			require.Equal(t, tt.want, *got)
 		})
 	}
+}
+
+func Test_Settings_EffectiveDefaultProtoFiles(t *testing.T) {
+	t.Run("returns built-in default when not configured", func(t *testing.T) {
+		s := Settings{}
+		require.Equal(t, []string{"src/google/protobuf/descriptor.proto"}, s.EffectiveDefaultProtoFiles())
+	})
+	t.Run("returns configured value when set", func(t *testing.T) {
+		s := Settings{DefaultProtoFiles: []string{"/custom/descriptor.proto"}}
+		require.Equal(t, []string{"/custom/descriptor.proto"}, s.EffectiveDefaultProtoFiles())
+	})
 }
 
 func Test_view_GetDocumentUriFromImportPath(t *testing.T) {

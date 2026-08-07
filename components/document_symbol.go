@@ -170,6 +170,45 @@ func ProvideDocumentSymbol(ctx context.Context, req *defines.DocumentSymbolParam
 			},
 		})
 	}
+	for _, ext := range file.Proto().Extensions() {
+		extProto := ext.Protobuf()
+		startLine := extProto.Position.Line - 1
+		endLine := int(calculateEndPosition(extProto.Position.Line, extProto.Elements)) - 1
+		if endLine < startLine {
+			endLine = startLine
+		}
+		extSym := defines.DocumentSymbol{
+			Name: "extend " + extProto.Name + " (" + ext.Target().String() + ")",
+			Kind: defines.SymbolKindObject,
+			SelectionRange: defines.Range{
+				Start: defines.Position{Line: uint(startLine)},
+				End:   defines.Position{Line: uint(startLine)},
+			},
+			Range: defines.Range{
+				Start: defines.Position{Line: uint(startLine)},
+				End:   defines.Position{Line: uint(endLine)},
+			},
+			Children: &[]defines.DocumentSymbol{},
+		}
+		child := []defines.DocumentSymbol{}
+		for _, f := range ext.Fields() {
+			fieldLine := f.ProtoField.Position.Line - 1
+			child = append(child, defines.DocumentSymbol{
+				Name: f.ProtoField.Name,
+				Kind: defines.SymbolKindField,
+				SelectionRange: defines.Range{
+					Start: defines.Position{Line: uint(fieldLine)},
+					End:   defines.Position{Line: uint(fieldLine)},
+				},
+				Range: defines.Range{
+					Start: defines.Position{Line: uint(fieldLine)},
+					End:   defines.Position{Line: uint(fieldLine)},
+				},
+			})
+		}
+		extSym.Children = &child
+		res = append(res, extSym)
+	}
 	for _, service := range file.Proto().Services() {
 		serviceProto := service.Protobuf()
 		startLine := serviceProto.Position.Line - 1

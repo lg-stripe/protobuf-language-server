@@ -17,6 +17,7 @@ type Proto interface {
 	Enums() []Enum
 	Services() []Service
 	Imports() []*Import
+	Extensions() []Extension
 
 	GetPackageByName(name string) (*Package, bool)
 	GetMessageByName(name string) (Message, bool)
@@ -27,6 +28,7 @@ type Proto interface {
 	GetMessageByLine(line int) (Message, bool)
 	GetEnumByLine(line int) (Enum, bool)
 	GetServiceByLine(line int) (Service, bool)
+	GetExtensionByLine(line int) (Extension, bool)
 
 	GetMessageFieldByLine(line int) (*MessageField, bool)
 	GetEnumFieldByLine(line int) (*EnumField, bool)
@@ -38,11 +40,12 @@ type Proto interface {
 type proto struct {
 	protoProto *protobuf.Proto
 
-	packages []*Package
-	messages []Message
-	enums    []Enum
-	services []Service
-	imports  []*Import
+	packages   []*Package
+	messages   []Message
+	enums      []Enum
+	services   []Service
+	imports    []*Import
+	extensions []Extension
 
 	packageNameToPackage map[string]*Package
 	messageNameToMessage map[string]Message
@@ -53,6 +56,7 @@ type proto struct {
 	lineToMessage       map[int]Message
 	lineToEnum          map[int]Enum
 	lineToService       map[int]Service
+	lineToExtension     map[int]Extension
 	lineToParentMessage map[int]Message
 
 	mu *sync.RWMutex
@@ -74,6 +78,7 @@ func NewProto(document_uri defines.DocumentUri, protoProto *protobuf.Proto) Prot
 		lineToMessage:       make(map[int]Message),
 		lineToEnum:          make(map[int]Enum),
 		lineToService:       make(map[int]Service),
+		lineToExtension:     make(map[int]Extension),
 		lineToParentMessage: make(map[int]Message),
 
 		mu: &sync.RWMutex{},
@@ -87,8 +92,13 @@ func NewProto(document_uri defines.DocumentUri, protoProto *protobuf.Proto) Prot
 			proto.packages = append(proto.packages, p)
 
 		case *protobuf.Message:
-			m := NewMessage(v)
-			proto.messages = append(proto.messages, m)
+			if v.IsExtend {
+				ext := NewExtension(v)
+				proto.extensions = append(proto.extensions, ext)
+			} else {
+				m := NewMessage(v)
+				proto.messages = append(proto.messages, m)
+			}
 
 		case *protobuf.Enum:
 			e := NewEnum(v)
@@ -136,6 +146,10 @@ func NewProto(document_uri defines.DocumentUri, protoProto *protobuf.Proto) Prot
 		proto.lineToService[s.Protobuf().Position.Line] = s
 	}
 
+	for _, ext := range proto.extensions {
+		proto.lineToExtension[ext.Protobuf().Position.Line] = ext
+	}
+
 	return proto
 }
 
@@ -175,6 +189,13 @@ func (p *proto) Services() (svcs []Service) {
 func (p *proto) Imports() (svcs []*Import) {
 	p.mu.RLock()
 	svcs = p.imports
+	p.mu.RUnlock()
+	return
+}
+
+func (p *proto) Extensions() (exts []Extension) {
+	p.mu.RLock()
+	exts = p.extensions
 	p.mu.RUnlock()
 	return
 }
@@ -251,6 +272,15 @@ func (p *proto) GetServiceByLine(line int) (s Service, ok bool) {
 	return
 }
 
+// GetExtensionByLine gets an extension block by its declaration line.
+// This ensures thread safety.
+func (p *proto) GetExtensionByLine(line int) (ext Extension, ok bool) {
+	p.mu.RLock()
+	ext, ok = p.lineToExtension[line]
+	p.mu.RUnlock()
+	return
+}
+
 // GetMessageFieldByLine gets message field by provided line.
 // This ensures thread safety.
 func (p *proto) GetMessageFieldByLine(line int) (f *MessageField, ok bool) {
@@ -259,6 +289,12 @@ func (p *proto) GetMessageFieldByLine(line int) (f *MessageField, ok bool) {
 
 	for _, message := range p.messages {
 		f, ok = message.GetFieldByLine(line)
+		if ok {
+			return
+		}
+	}
+	for _, ext := range p.extensions {
+		f, ok = ext.GetFieldByLine(line)
 		if ok {
 			return
 		}

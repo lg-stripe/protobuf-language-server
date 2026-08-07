@@ -39,7 +39,11 @@ type view struct {
 	pbHeaders map[defines.DocumentUri][]string
 	Server    *lsp.Server
 	settings  Settings
-	fs        fs.FS
+	// defaultProtoFiles are always loaded and available for type resolution
+	// regardless of whether the open file imports them.
+	defaultProtoFiles []ProtoFile
+	workspaceRoot     string
+	fs                fs.FS
 }
 
 var ErrNotFound = errors.New("not found")
@@ -386,7 +390,48 @@ func didSave(_ context.Context, params *defines.DidSaveTextDocumentParams) error
 	return nil
 }
 
+// loadDefaultProtoFiles loads the proto files listed in settings.DefaultProtoFiles
+// (defaulting to ["src/google/protobuf/descriptor.proto"]) so they are always
+// available for type resolution regardless of imports.
+func (v *view) loadDefaultProtoFiles() {
+	v.defaultProtoFiles = nil
+	for _, f := range v.settings.EffectiveDefaultProtoFiles() {
+		var absPath string
+		if filepath.IsAbs(f) {
+			absPath = f
+		} else if v.workspaceRoot != "" {
+			absPath = filepath.Join(v.workspaceRoot, f)
+		} else {
+			continue
+		}
+		docURI := defines.DocumentUri(uri.New(absPath))
+		if err := v.loadProtoFile(docURI); err != nil {
+			continue
+		}
+		if pf, ok := v.filesByURI[docURI]; ok {
+			v.defaultProtoFiles = append(v.defaultProtoFiles, pf)
+		}
+	}
+}
+
+// GetDefaultProtoFiles returns the always-loaded proto files.
+func (v *view) GetDefaultProtoFiles() []ProtoFile {
+	return v.defaultProtoFiles
+}
+
 func onInitialized(ctx context.Context, req *defines.InitializeParams) (err error) {
+	if ViewManager == nil {
+		return nil
+	}
+	rootURI, _ := req.RootUri.(string)
+	if rootURI == "" {
+		rootPath, _ := req.RootPath.(string)
+		rootURI = string(uri.New(rootPath))
+	}
+	if rootURI != "" {
+		ViewManager.workspaceRoot = uri.URI(rootURI).Filename()
+	}
+	ViewManager.loadDefaultProtoFiles()
 	return nil
 }
 
@@ -399,6 +444,7 @@ func onDidChangeConfiguration(ctx context.Context, req *defines.DidChangeConfigu
 		return err
 	}
 	ViewManager.settings = *settings
+	ViewManager.loadDefaultProtoFiles()
 	return nil
 }
 

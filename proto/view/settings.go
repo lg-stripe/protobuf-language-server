@@ -7,10 +7,28 @@ import (
 
 const (
 	additionalProtoDirsKey = "additional-proto-dirs"
+	defaultProtoFilesKey   = "default-proto-files"
 )
+
+// defaultDefaultProtoFiles is the value used for DefaultProtoFiles when it is
+// not explicitly set in configuration.
+var defaultDefaultProtoFiles = []string{"src/google/protobuf/descriptor.proto"}
 
 type Settings struct {
 	AdditionalProtoDirs []string
+	// DefaultProtoFiles lists proto files (relative to workspace root or absolute)
+	// that are always loaded and searched for type resolution, regardless of imports.
+	// Defaults to ["src/google/protobuf/descriptor.proto"].
+	DefaultProtoFiles []string
+}
+
+// EffectiveDefaultProtoFiles returns DefaultProtoFiles if configured, otherwise
+// the built-in default.
+func (s *Settings) EffectiveDefaultProtoFiles() []string {
+	if len(s.DefaultProtoFiles) > 0 {
+		return s.DefaultProtoFiles
+	}
+	return defaultDefaultProtoFiles
 }
 
 var (
@@ -39,6 +57,14 @@ func SettingsFromInterface(in interface{}) (*Settings, error) {
 			return nil, fmt.Errorf("%w: %s: key = %s", ErrRepackingSettings, err.Error(), additionalProtoDirsKey)
 		}
 		settings.AdditionalProtoDirs = protoDirs
+	}
+
+	if value, ok := settingsMap[defaultProtoFilesKey]; ok {
+		defaultFiles, err := StringsSliceFromInterface(value)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: key = %s", ErrRepackingSettings, err.Error(), defaultProtoFilesKey)
+		}
+		settings.DefaultProtoFiles = defaultFiles
 	}
 
 	return &settings, nil

@@ -178,6 +178,28 @@ func JumpProtoDefine(ctx context.Context, position *defines.TextDocumentPosition
 		return res, nil
 	}
 
+	res, err = searchDefaultProtoFiles(package_name, my_package, word)
+	if err == nil && len(res) > 0 {
+		return res, nil
+	}
+
+	return nil, nil
+}
+
+// searchDefaultProtoFiles searches the always-loaded default proto files for a
+// type definition. This allows resolving types like google.protobuf.FieldOptions
+// without requiring an explicit import in every file.
+func searchDefaultProtoFiles(package_name, my_package, word string) (result []SymbolDefinition, err error) {
+	for _, f := range view.ViewManager.GetDefaultProtoFiles() {
+		packages := f.Proto().Packages()
+		if len(packages) > 0 && !qualifierReferencesPackage(package_name, packages[0].ProtoPackage.Name, my_package) {
+			continue
+		}
+		res, err := searchType(f, word)
+		if err == nil && len(res) > 0 {
+			return res, nil
+		}
+	}
 	return nil, nil
 }
 
